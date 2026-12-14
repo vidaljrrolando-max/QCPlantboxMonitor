@@ -6,6 +6,8 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -21,8 +23,11 @@ data class PreparedLocalFile(
 object MediaFileHelper {
 
     fun createCameraOutput(context: Context): Pair<File, Uri> {
-        val camDir = File(context.cacheDir, "camera").apply { mkdirs() }
-        val file = File(camDir, "RAW_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg")
+        val camDir = File(context.filesDir, "pending_media").apply { mkdirs() }
+        val file = File(
+            camDir,
+            "RAW_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.jpg"
+        )
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -49,7 +54,7 @@ object MediaFileHelper {
             val cleanName = displayName?.takeIf { it.isNotBlank() }
                 ?: "FILE_${System.currentTimeMillis()}.$extFromMime"
 
-            val tempDir = File(context.cacheDir, "picked").apply { mkdirs() }
+            val tempDir = File(context.filesDir, "pending_media").apply { mkdirs() }
             val outFile = File(tempDir, "${UUID.randomUUID()}_$cleanName")
             cr.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output ->
@@ -63,6 +68,14 @@ object MediaFileHelper {
                 mimeType = mimeType
             )
         }.getOrNull()
+    }
+
+    fun buildSafeImageRequest(context: Context, file: File, maxSizePx: Int = 1024): ImageRequest {
+        return ImageRequest.Builder(context)
+            .data(file)
+            .size(maxSizePx, maxSizePx)
+            .crossfade(true)
+            .build()
     }
 
     fun openFileExternally(context: Context, localPath: String, mimeType: String) {
