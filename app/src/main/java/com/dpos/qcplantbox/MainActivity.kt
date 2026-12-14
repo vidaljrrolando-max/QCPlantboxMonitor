@@ -10,9 +10,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.dpos.qcplantbox.data.repository.PlantBoxRepository
@@ -25,14 +27,6 @@ import com.dpos.qcplantbox.ui.pin.CreatePinScreen
 import com.dpos.qcplantbox.ui.pin.PinDetailsScreen
 import kotlinx.coroutines.launch
 import org.osmdroid.views.MapView
-
-private sealed class AppRoute {
-    data object Map : AppRoute()
-    data class CreatePin(val lat: Double, val lon: Double) : AppRoute()
-    data class PinDetails(val pinId: String) : AppRoute()
-    data object Export : AppRoute()
-    data object AdminPanel : AppRoute()
-}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,7 +52,10 @@ class MainActivity : ComponentActivity() {
                 val pendingSyncCount by repository.observePendingSyncCount().collectAsState(initial = 0)
                 val isSyncing by repository.isSyncing.collectAsState()
 
-                var currentRoute by remember { mutableStateOf<AppRoute>(AppRoute.Map) }
+                var routeType by rememberSaveable { mutableStateOf("MAP") }
+                var routeLat by rememberSaveable { mutableDoubleStateOf(14.6515) }
+                var routeLon by rememberSaveable { mutableDoubleStateOf(121.0493) }
+                var routePinId by rememberSaveable { mutableStateOf("") }
                 var snapshotMapViewRef by remember { mutableStateOf<MapView?>(null) }
 
                 LaunchedEffect(session?.userId, session?.status) {
@@ -71,7 +68,7 @@ class MainActivity : ComponentActivity() {
                         }
                     } else {
                         repository.stopRealtimeSync()
-                        currentRoute = AppRoute.Map
+                        routeType = "MAP"
                     }
                 }
 
@@ -92,12 +89,51 @@ class MainActivity : ComponentActivity() {
                     }
 
                     else -> {
-                        BackHandler(enabled = currentRoute != AppRoute.Map) {
-                            currentRoute = AppRoute.Map
+                        BackHandler(enabled = routeType != "MAP") {
+                            routeType = "MAP"
                         }
 
-                        when (val route = currentRoute) {
-                            is AppRoute.Map -> {
+                        when (routeType) {
+                            "CREATE" -> {
+                                CreatePinScreen(
+                                    latitude = routeLat,
+                                    longitude = routeLon,
+                                    existingPins = allPins,
+                                    mapViewForSnapshot = snapshotMapViewRef,
+                                    repository = repository,
+                                    onBack = { routeType = "MAP" },
+                                    onPinCreated = { newId ->
+                                        snapshotMapViewRef = null
+                                        routePinId = newId
+                                        routeType = "DETAILS"
+                                    }
+                                )
+                            }
+
+                            "DETAILS" -> {
+                                PinDetailsScreen(
+                                    pinId = routePinId,
+                                    repository = repository,
+                                    onBack = { routeType = "MAP" }
+                                )
+                            }
+
+                            "EXPORT" -> {
+                                ExportScreen(
+                                    allPins = allPins,
+                                    repository = repository,
+                                    onBack = { routeType = "MAP" }
+                                )
+                            }
+
+                            "ADMIN" -> {
+                                AdminPanelScreen(
+                                    repository = repository,
+                                    onBack = { routeType = "MAP" }
+                                )
+                            }
+
+                            else -> {
                                 QcMapScreen(
                                     session = session!!,
                                     allPins = allPins,
@@ -107,59 +143,24 @@ class MainActivity : ComponentActivity() {
                                         scope.launch { repository.syncNow() }
                                     },
                                     onOpenPinDetails = { pinId ->
-                                        currentRoute = AppRoute.PinDetails(pinId)
+                                        routePinId = pinId
+                                        routeType = "DETAILS"
                                     },
                                     onStartCreatePin = { lat, lon, mv ->
                                         snapshotMapViewRef = mv
-                                        currentRoute = AppRoute.CreatePin(lat, lon)
+                                        routeLat = lat
+                                        routeLon = lon
+                                        routeType = "CREATE"
                                     },
                                     onOpenExport = {
-                                        currentRoute = AppRoute.Export
+                                        routeType = "EXPORT"
                                     },
                                     onOpenAdminPanel = {
-                                        currentRoute = AppRoute.AdminPanel
+                                        routeType = "ADMIN"
                                     },
                                     onSignOut = {
                                         scope.launch { repository.signOut(wipeData = false) }
                                     }
-                                )
-                            }
-
-                            is AppRoute.CreatePin -> {
-                                CreatePinScreen(
-                                    latitude = route.lat,
-                                    longitude = route.lon,
-                                    existingPins = allPins,
-                                    mapViewForSnapshot = snapshotMapViewRef,
-                                    repository = repository,
-                                    onBack = { currentRoute = AppRoute.Map },
-                                    onPinCreated = { newId ->
-                                        snapshotMapViewRef = null
-                                        currentRoute = AppRoute.PinDetails(newId)
-                                    }
-                                )
-                            }
-
-                            is AppRoute.PinDetails -> {
-                                PinDetailsScreen(
-                                    pinId = route.pinId,
-                                    repository = repository,
-                                    onBack = { currentRoute = AppRoute.Map }
-                                )
-                            }
-
-                            is AppRoute.Export -> {
-                                ExportScreen(
-                                    allPins = allPins,
-                                    repository = repository,
-                                    onBack = { currentRoute = AppRoute.Map }
-                                )
-                            }
-
-                            is AppRoute.AdminPanel -> {
-                                AdminPanelScreen(
-                                    repository = repository,
-                                    onBack = { currentRoute = AppRoute.Map }
                                 )
                             }
                         }
