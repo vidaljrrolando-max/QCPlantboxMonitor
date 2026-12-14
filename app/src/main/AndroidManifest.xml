@@ -18,6 +18,7 @@
     <application
         android:name=".QcPlantBoxApp"
         android:allowBackup="false"
+        android:icon="@drawable/ic_launcher_qc"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.QCPlantBoxMonitor"
