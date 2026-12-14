@@ -225,7 +225,7 @@ object OfflineMapDownloader {
                     onComplete(0)
                 }
 
-                override fun progress(
+                override fun updateProgress(
                     progress: Int,
                     currentZoomLevel: Int,
                     zoomMin: Int,
