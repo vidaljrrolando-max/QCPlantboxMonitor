@@ -35,6 +35,7 @@ import io.ktor.http.ContentType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -873,10 +874,8 @@ class PlantBoxRepository private constructor(private val appContext: Context) {
     }
 
     private fun CoroutineScope.launchCatching(block: suspend CoroutineScope.() -> Unit): Job {
-        return kotlinx.coroutines.CoroutineScope(coroutineContext).let {
-            kotlinx.coroutines.launch(this.coroutineContext) {
-                runCatching { block() }
-            }
+        return launch {
+            runCatching { block() }
         }
     }
 
