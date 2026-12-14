@@ -20,7 +20,7 @@ val supabaseAnonKey = localProps.getProperty("SUPABASE_ANON_KEY") ?: System.gete
 
 android {
     namespace = "com.dpos.qcplantbox"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.dpos.qcplantbox"
