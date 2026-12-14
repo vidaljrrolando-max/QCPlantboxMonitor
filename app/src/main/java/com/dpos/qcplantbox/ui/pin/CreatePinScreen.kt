@@ -2,10 +2,10 @@ package com.dpos.qcplantbox.ui.pin
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,10 +46,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +70,6 @@ import com.dpos.qcplantbox.data.repository.PlantBoxRepository
 import com.dpos.qcplantbox.location.LocationHelper
 import com.dpos.qcplantbox.map.MapThumbnailHelper
 import com.dpos.qcplantbox.media.MediaFileHelper
-import com.dpos.qcplantbox.media.PreparedLocalFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,11 +78,29 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-private data class QueuedAttachment(
-    val prepared: PreparedLocalFile,
+private data class QueuedAttachmentItem(
+    val filePath: String,
+    val fileName: String,
+    val mimeType: String,
     val type: AttachmentType,
     val stage: PhotoStage
-)
+) {
+    fun encode(): String = listOf(filePath, fileName, mimeType, type.name, stage.name).joinToString("||")
+
+    companion object {
+        fun decode(raw: String): QueuedAttachmentItem? {
+            val parts = raw.split("||")
+            if (parts.size < 5) return null
+            return QueuedAttachmentItem(
+                filePath = parts[0],
+                fileName = parts[1],
+                mimeType = parts[2],
+                type = runCatching { AttachmentType.valueOf(parts[3]) }.getOrDefault(AttachmentType.IMAGE),
+                stage = runCatching { PhotoStage.valueOf(parts[4]) }.getOrDefault(PhotoStage.BEFORE)
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,20 +117,23 @@ fun CreatePinScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var status by remember { mutableStateOf(PinStatus.UNSETTLED) }
-    var street by remember { mutableStateOf("") }
-    var locationDetail by remember { mutableStateOf("") }
-    var direction by remember { mutableStateOf("Westbound") }
-    var barangay by remember { mutableStateOf("") }
-    var damageLevel by remember { mutableStateOf("Severely Crushed / Shattered") }
-    var remarks by remember { mutableStateOf("") }
+    var statusName by rememberSaveable { mutableStateOf(PinStatus.UNSETTLED.name) }
+    val status = PinStatus.fromString(statusName)
+    var street by rememberSaveable { mutableStateOf("") }
+    var locationDetail by rememberSaveable { mutableStateOf("") }
+    var direction by rememberSaveable { mutableStateOf("Westbound") }
+    var barangay by rememberSaveable { mutableStateOf("") }
+    var damageLevel by rememberSaveable { mutableStateOf("Severely Crushed / Shattered") }
+    var remarks by rememberSaveable { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
 
-    val queuedAttachments = remember { mutableStateListOf<QueuedAttachment>() }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var encodedAttachments by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    val queuedAttachments = remember(encodedAttachments) {
+        encodedAttachments.mapNotNull { QueuedAttachmentItem.decode(it) }
+    }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var fullScreenPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    // Auto-suggest street & barangay for this coordinate
     LaunchedEffect(latitude, longitude) {
         val suggestion = LocationHelper.suggestAddress(context, latitude, longitude, existingPins)
         if (street.isBlank() && suggestion.street.isNotBlank()) street = suggestion.street
@@ -126,16 +146,25 @@ fun CreatePinScreen(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val file = pendingCameraFile
-        if (success && file != null && file.exists()) {
+        val path = pendingCameraPath
+        val file = path?.let { File(it) }
+        if (success && file != null && file.exists() && file.length() > 0L) {
             val stage = if (status == PinStatus.SETTLED) PhotoStage.AFTER else PhotoStage.BEFORE
-            queuedAttachments.add(
-                QueuedAttachment(
-                    prepared = PreparedLocalFile(file, file.name, "image/jpeg"),
-                    type = AttachmentType.IMAGE,
-                    stage = stage
-                )
+            val item = QueuedAttachmentItem(
+                filePath = file.absolutePath,
+                fileName = file.name,
+                mimeType = "image/jpeg",
+                type = AttachmentType.IMAGE,
+                stage = stage
             )
+            encodedAttachments = encodedAttachments + item.encode()
+            scope.launch {
+                snackbarHostState.showSnackbar("Photo captured & attached!")
+            }
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("No photo was captured.")
+            }
         }
     }
 
@@ -144,8 +173,7 @@ fun CreatePinScreen(
     ) { granted ->
         if (granted) {
             val (file, uri) = MediaFileHelper.createCameraOutput(context)
-            pendingCameraFile = file
-            pendingCameraUri = uri
+            pendingCameraPath = file.absolutePath
             takePictureLauncher.launch(uri)
         } else {
             scope.launch {
@@ -161,7 +189,14 @@ fun CreatePinScreen(
             val prepared = MediaFileHelper.copyUriToTempFile(context, uri, "jpg")
             if (prepared != null) {
                 val stage = if (status == PinStatus.SETTLED) PhotoStage.AFTER else PhotoStage.BEFORE
-                queuedAttachments.add(QueuedAttachment(prepared, AttachmentType.IMAGE, stage))
+                val item = QueuedAttachmentItem(
+                    filePath = prepared.file.absolutePath,
+                    fileName = prepared.fileName,
+                    mimeType = prepared.mimeType,
+                    type = AttachmentType.IMAGE,
+                    stage = stage
+                )
+                encodedAttachments = encodedAttachments + item.encode()
             }
         }
     }
@@ -172,7 +207,14 @@ fun CreatePinScreen(
         if (uri != null) {
             val prepared = MediaFileHelper.copyUriToTempFile(context, uri, "pdf")
             if (prepared != null) {
-                queuedAttachments.add(QueuedAttachment(prepared, AttachmentType.FILE, PhotoStage.GENERAL))
+                val item = QueuedAttachmentItem(
+                    filePath = prepared.file.absolutePath,
+                    fileName = prepared.fileName,
+                    mimeType = prepared.mimeType,
+                    type = AttachmentType.FILE,
+                    stage = PhotoStage.GENERAL
+                )
+                encodedAttachments = encodedAttachments + item.encode()
             }
         }
     }
@@ -184,8 +226,7 @@ fun CreatePinScreen(
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
             val (file, uri) = MediaFileHelper.createCameraOutput(context)
-            pendingCameraFile = file
-            pendingCameraUri = uri
+            pendingCameraPath = file.absolutePath
             takePictureLauncher.launch(uri)
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -218,7 +259,6 @@ fun CreatePinScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Coordinates Banner
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
                 shape = RoundedCornerShape(10.dp)
@@ -238,7 +278,10 @@ fun CreatePinScreen(
                 }
             }
 
-            StatusSelectorRow(selectedStatus = status, onSelectStatus = { status = it })
+            StatusSelectorRow(
+                selectedStatus = status,
+                onSelectStatus = { statusName = it.name }
+            )
 
             OutlinedTextField(
                 value = street,
@@ -280,9 +323,8 @@ fun CreatePinScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Media & Files Section
             Text(
-                text = "Photos (Original Full Size, Raw) & Files",
+                text = "Photos (Limitless, Original Full Size) & Files (${queuedAttachments.size})",
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 color = Color(0xFF111827)
@@ -319,9 +361,16 @@ fun CreatePinScreen(
             }
 
             queuedAttachments.forEachIndexed { index, item ->
+                val f = File(item.filePath)
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFF9FAFB)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (item.type == AttachmentType.IMAGE && f.exists()) {
+                                fullScreenPhoto = f.absolutePath to "${item.stage.label} • ${item.fileName}"
+                            }
+                        }
                 ) {
                     Row(
                         modifier = Modifier
@@ -329,19 +378,19 @@ fun CreatePinScreen(
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (item.type == AttachmentType.IMAGE) {
+                        if (item.type == AttachmentType.IMAGE && f.exists()) {
                             AsyncImage(
-                                model = item.prepared.file,
-                                contentDescription = item.prepared.fileName,
+                                model = MediaFileHelper.buildSafeImageRequest(context, f, maxSizePx = 512),
+                                contentDescription = item.fileName,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(64.dp)
                                     .clip(RoundedCornerShape(8.dp))
                             )
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .size(54.dp)
+                                    .size(64.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(Color(0xFFE0E7FF)),
                                 contentAlignment = Alignment.Center
@@ -352,18 +401,20 @@ fun CreatePinScreen(
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = item.prepared.fileName,
+                                text = item.fileName,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp,
                                 maxLines = 1
                             )
                             Text(
-                                text = "${item.stage.label} • ${MediaFileHelper.formatBytes(item.prepared.file.length())}",
+                                text = "${item.stage.label} • ${MediaFileHelper.formatBytes(f.length())}",
                                 fontSize = 11.sp,
                                 color = Color(0xFF6B7280)
                             )
                         }
-                        IconButton(onClick = { queuedAttachments.removeAt(index) }) {
+                        IconButton(onClick = {
+                            encodedAttachments = encodedAttachments.toMutableList().apply { removeAt(index) }
+                        }) {
                             Icon(Icons.Default.Close, contentDescription = "Remove")
                         }
                     }
@@ -406,14 +457,17 @@ fun CreatePinScreen(
                             localMapThumbnailPath = thumbPath
                         )
                         queuedAttachments.forEach { q ->
-                            repository.addAttachment(
-                                pinId = createdPin.id,
-                                sourceFile = q.prepared.file,
-                                fileName = q.prepared.fileName,
-                                mimeType = q.prepared.mimeType,
-                                type = q.type,
-                                photoStage = q.stage
-                            )
+                            val file = File(q.filePath)
+                            if (file.exists()) {
+                                repository.addAttachment(
+                                    pinId = createdPin.id,
+                                    sourceFile = file,
+                                    fileName = q.fileName,
+                                    mimeType = q.mimeType,
+                                    type = q.type,
+                                    photoStage = q.stage
+                                )
+                            }
                         }
                         isSaving = false
                         onPinCreated(createdPin.id)
@@ -436,5 +490,13 @@ fun CreatePinScreen(
                 Text("Save Pin (Works Offline)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
         }
+    }
+
+    fullScreenPhoto?.let { (path, title) ->
+        FullScreenPhotoDialog(
+            imagePath = path,
+            title = title,
+            onDismiss = { fullScreenPhoto = null }
+        )
     }
 }
