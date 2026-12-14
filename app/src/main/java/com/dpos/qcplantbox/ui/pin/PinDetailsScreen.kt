@@ -2,11 +2,11 @@ package com.dpos.qcplantbox.ui.pin
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -114,8 +117,7 @@ fun PinDetailsScreen(
     var attachmentToDelete by remember { mutableStateOf<PinAttachmentEntity?>(null) }
     var showAuditHistory by remember { mutableStateOf(true) }
 
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(record?.pin?.id, isEditing) {
         if (record != null && !isEditing) {
@@ -133,8 +135,9 @@ fun PinDetailsScreen(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val file = pendingCameraFile
-        if (success && file != null && file.exists()) {
+        val path = pendingCameraPath
+        val file = path?.let { File(it) }
+        if (success && file != null && file.exists() && file.length() > 0L) {
             scope.launch {
                 repository.addAttachment(
                     pinId = pinId,
@@ -146,6 +149,10 @@ fun PinDetailsScreen(
                 )
                 snackbarHostState.showSnackbar("Raw full-size photo added (${selectedPhotoStage.label}).")
             }
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("No photo was captured.")
+            }
         }
     }
 
@@ -154,8 +161,7 @@ fun PinDetailsScreen(
     ) { granted ->
         if (granted) {
             val (file, uri) = MediaFileHelper.createCameraOutput(context)
-            pendingCameraFile = file
-            pendingCameraUri = uri
+            pendingCameraPath = file.absolutePath
             takePictureLauncher.launch(uri)
         } else {
             scope.launch {
@@ -213,8 +219,7 @@ fun PinDetailsScreen(
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
             val (file, uri) = MediaFileHelper.createCameraOutput(context)
-            pendingCameraFile = file
-            pendingCameraUri = uri
+            pendingCameraPath = file.absolutePath
             takePictureLauncher.launch(uri)
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -272,7 +277,7 @@ fun PinDetailsScreen(
         }
 
         val pin = record.pin
-        val targetSwitchStatus = if (isSettled) PinStatus.UNSETTLED else PinStatus.SETTLED
+        val images = record.activeImages
 
         Column(
             modifier = Modifier
@@ -282,7 +287,7 @@ fun PinDetailsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // SAFE STATUS SWITCH CARD (Red <-> Green without altering inner data)
+            // 1. SAFE STATUS SWITCH CARD
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = if (isSettled) Color(0xFFECFDF5) else Color(0xFFFEF2F2)
@@ -339,7 +344,114 @@ fun PinDetailsScreen(
                 }
             }
 
-            // MAP PREVIEW SNAPSHOT & COORDINATES
+            // 2. INSTANT PHOTO PREVIEW GALLERY RIGHT AT THE TOP (Tap for Full Screen + Zoom)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Photo Documentation (${images.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = Color(0xFF1E3A8A)
+                        )
+                        if (images.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.ZoomIn,
+                                    contentDescription = null,
+                                    tint = Color(0xFF6B7280),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Tap photo for Full Screen",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF6B7280)
+                                )
+                            }
+                        }
+                    }
+
+                    if (images.isEmpty()) {
+                        Text(
+                            text = "No photos yet. Tap Camera or Image below to attach.",
+                            fontSize = 13.sp,
+                            color = Color(0xFF6B7280)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            images.forEach { img ->
+                                val localFile = img.localPath?.let { File(it) }
+                                val stageLabel = PhotoStage.entries
+                                    .firstOrNull { it.name == img.photoStage }?.label ?: img.photoStage
+
+                                Column(
+                                    modifier = Modifier
+                                        .width(155.dp)
+                                        .clickable {
+                                            if (localFile != null && localFile.exists()) {
+                                                fullScreenPhoto = localFile.absolutePath to "$stageLabel • ${img.fileName}"
+                                            }
+                                        }
+                                ) {
+                                    if (localFile != null && localFile.exists()) {
+                                        AsyncImage(
+                                            model = MediaFileHelper.buildSafeImageRequest(context, localFile, maxSizePx = 640),
+                                            contentDescription = img.fileName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(125.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(125.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFFE5E7EB)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (img.cloudCleared) "Cleared" else "Syncing...",
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = stageLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (img.photoStage == PhotoStage.AFTER.name) Color(0xFF2E7D32) else Color(0xFFB91C1C),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. MAP PREVIEW SNAPSHOT & COORDINATES
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
                 shape = RoundedCornerShape(12.dp)
@@ -355,13 +467,16 @@ fun PinDetailsScreen(
                     val thumbFile = pin.localMapThumbnailPath?.let { File(it) }
                     if (thumbFile != null && thumbFile.exists()) {
                         AsyncImage(
-                            model = thumbFile,
+                            model = MediaFileHelper.buildSafeImageRequest(context, thumbFile, maxSizePx = 640),
                             contentDescription = "Map Preview",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(150.dp)
                                 .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    fullScreenPhoto = thumbFile.absolutePath to "QC Map Preview • ${pin.street}"
+                                }
                         )
                         Spacer(Modifier.height(6.dp))
                     }
@@ -379,7 +494,7 @@ fun PinDetailsScreen(
                 }
             }
 
-            // DETAILS SECTION (View OR Edit)
+            // 4. DETAILS SECTION (View OR Edit)
             if (isEditing) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -491,7 +606,7 @@ fun PinDetailsScreen(
                 }
             }
 
-            // PHOTOS & FILES SECTION
+            // 5. LIMITLESS ADD / MANAGE PHOTOS & FILES SECTION
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -502,13 +617,13 @@ fun PinDetailsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Photos & Attached Files (${record.activeAttachments.size})",
+                        text = "Add / Manage Photos & Files (${record.activeAttachments.size})",
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
 
                     Text(
-                        text = "Tag next photo as:",
+                        text = "Tag next photo as (unlimited uploads):",
                         fontSize = 12.sp,
                         color = Color(0xFF4B5563)
                     )
@@ -552,83 +667,72 @@ fun PinDetailsScreen(
                         }
                     }
 
-                    // Photos grouped cleanly by Stage
-                    val images = record.activeImages
-                    if (images.isEmpty()) {
-                        Text(
-                            text = "No photos attached yet.",
-                            fontSize = 13.sp,
-                            color = Color(0xFF6B7280)
-                        )
-                    } else {
-                        images.forEach { img ->
-                            val localFile = img.localPath?.let { File(it) }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFF9FAFB),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (localFile != null && localFile.exists()) {
-                                            fullScreenPhoto = localFile.absolutePath to "${img.photoStage} • ${img.fileName}"
-                                        }
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
+                    images.forEach { img ->
+                        val localFile = img.localPath?.let { File(it) }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF9FAFB),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
                                     if (localFile != null && localFile.exists()) {
-                                        AsyncImage(
-                                            model = localFile,
-                                            contentDescription = img.fileName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(72.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(72.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFFE5E7EB)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = if (img.cloudCleared) "Cleared" else "Pending",
-                                                fontSize = 10.sp
-                                            )
-                                        }
+                                        fullScreenPhoto = localFile.absolutePath to "${img.photoStage} • ${img.fileName}"
                                     }
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (localFile != null && localFile.exists()) {
+                                    AsyncImage(
+                                        model = MediaFileHelper.buildSafeImageRequest(context, localFile, maxSizePx = 512),
+                                        contentDescription = img.fileName,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFFE5E7EB)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         Text(
-                                            text = PhotoStage.entries.firstOrNull { it.name == img.photoStage }?.label ?: img.photoStage,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = if (img.photoStage == PhotoStage.AFTER.name) Color(0xFF2E7D32) else Color(0xFFB91C1C)
-                                        )
-                                        Text(img.fileName, fontSize = 13.sp, maxLines = 1)
-                                        Text(
-                                            text = "${MediaFileHelper.formatBytes(img.fileSizeBytes)} • ${img.uploadedByName}",
-                                            fontSize = 11.sp,
-                                            color = Color(0xFF6B7280)
+                                            text = if (img.cloudCleared) "Cleared" else "Pending",
+                                            fontSize = 10.sp
                                         )
                                     }
-                                    IconButton(onClick = { attachmentToDelete = img }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color(0xFF9CA3AF))
-                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = PhotoStage.entries.firstOrNull { it.name == img.photoStage }?.label ?: img.photoStage,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = if (img.photoStage == PhotoStage.AFTER.name) Color(0xFF2E7D32) else Color(0xFFB91C1C)
+                                    )
+                                    Text(img.fileName, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${MediaFileHelper.formatBytes(img.fileSizeBytes)} • Tap for Full Screen",
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF6B7280)
+                                    )
+                                }
+                                IconButton(onClick = { attachmentToDelete = img }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color(0xFF9CA3AF))
                                 }
                             }
                         }
                     }
 
-                    // Other Files (PDF / Docs)
                     val files = record.activeFiles
                     if (files.isNotEmpty()) {
                         HorizontalDivider()
-                        Text("Attached Documents", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text("Attached Documents (${files.size})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         files.forEach { doc ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
@@ -670,7 +774,7 @@ fun PinDetailsScreen(
                 }
             }
 
-            // AUDIT TRAIL & OFFLINE CONFLICT HISTORY
+            // 6. AUDIT TRAIL & OFFLINE CONFLICT HISTORY
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -752,7 +856,6 @@ fun PinDetailsScreen(
         }
     }
 
-    // SAFE STATUS SWITCH CONFIRMATION
     if (showSwitchStatusConfirm) {
         AlertDialog(
             onDismissRequest = { showSwitchStatusConfirm = false },
@@ -789,7 +892,6 @@ fun PinDetailsScreen(
         )
     }
 
-    // ATTACHMENT DELETE CONFIRMATION
     attachmentToDelete?.let { att ->
         AlertDialog(
             onDismissRequest = { attachmentToDelete = null },
@@ -818,7 +920,6 @@ fun PinDetailsScreen(
         )
     }
 
-    // FULL-SCREEN PHOTO VIEWER
     fullScreenPhoto?.let { (path, title) ->
         FullScreenPhotoDialog(
             imagePath = path,
