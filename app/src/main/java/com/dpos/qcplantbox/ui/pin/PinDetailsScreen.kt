@@ -223,6 +223,7 @@ fun PinDetailsScreen(
 
     val isSettled = record?.isSettled == true
     val headerColor = if (isSettled) Color(0xFF2E7D32) else Color(0xFFD32F2F)
+    val targetSwitchStatus = if (isSettled) PinStatus.UNSETTLED else PinStatus.SETTLED
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
