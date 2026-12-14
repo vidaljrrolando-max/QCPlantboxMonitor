@@ -1,0 +1,3 @@
+-keep class com.dpos.qcplantbox.** { *; }
+-keepattributes *Annotation*, InnerClasses
+-dontwarn org.osmdroid.**
